@@ -1,0 +1,46 @@
+# Copies the files the app downloads from the app repo
+# (rustedimac/appletvmangareader, their source of truth) into this public
+# repo: the tracker sign-in page, the Free Library catalogue and the Look Up
+# "How it is built" page. Runs hourly and on demand; commits only changes.
+# The app repo is public; if it ever goes private, add a read-only token
+# secret to the checkout (token: ${{ secrets.APP_REPO_TOKEN }}).
+name: Sync from the app repo
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: rustedimac/appletvmangareader
+          path: app
+          sparse-checkout: |
+            web/oauth
+            Packages/MangaCore/Sources/MangaCore/FreeLibrary/catalog.json
+            docs/LOOKUP.md
+          sparse-checkout-cone-mode: false
+      - name: Copy and commit
+        run: |
+          cp app/web/oauth/index.html web/oauth/index.html
+          cp app/Packages/MangaCore/Sources/MangaCore/FreeLibrary/catalog.json free-library/catalog.json
+          cp app/docs/LOOKUP.md docs/LOOKUP.md
+          rm -rf app
+          if git diff --quiet; then echo "No changes."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Sync from the app repo ($(date -u +%Y-%m-%d))"
+          git push
