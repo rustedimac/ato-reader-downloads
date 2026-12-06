@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # starts the Pages deploy (a bot push doesn't)
 
 concurrency:
   group: sync
@@ -44,3 +45,10 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git commit -am "Sync from the app repo ($(date -u +%Y-%m-%d))"
           git push
+          # A push made with the workflow token starts no other workflow,
+          # so start the Pages deploy when the sign-in page changed.
+          if git diff --name-only HEAD~1 HEAD | grep -q '^web/'; then
+            gh workflow run pages.yml --ref main
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
