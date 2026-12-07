@@ -9,7 +9,11 @@ name: Look Up dictionary
 # meaning languages (Dutch, French, German, Hungarian, Russian, Slovenian,
 # Spanish, Swedish) go up as small optional files of their own,
 # learner-gloss-<code>.sqlite.gz with a manifest each. The database is
-# CC BY-SA 4.0 (tools/learner-dict/NOTICE.md goes with it). Runs on Linux.
+# CC BY-SA 4.0 (tools/learner-dict/NOTICE.md goes with it). KanjiVG's stroke
+# order goes up as its own file, learner-strokes.sqlite.gz with its manifest
+# learner-strokes.json (CC BY-SA 3.0, credited in the same NOTICE.md): the
+# app downloads it the first time the kanji page needs it and never bundles
+# it. Runs on Linux.
 on:
   workflow_dispatch:
     inputs:
@@ -52,11 +56,19 @@ jobs:
         id: build
         run: |
           version="$(date -u +%Y%m%d)"
+          # Stroke order (KanjiVG) once the builder has it: named explicitly,
+          # so a missing kanjivg.xml fails the build instead of quietly
+          # publishing without the stroke file.
+          strokes=()
+          if grep -q -- '--kanjivg' tools/learner-dict/build.py; then
+            strokes=(--kanjivg sources/kanjivg.xml --min-stroke-entries 6000)
+          fi
           python3 tools/learner-dict/build.py \
             --jmdict sources/jmdict-eng.json --kanjidic sources/kanjidic2-en.json \
             --pitch sources/accents.txt --jlpt sources/jlpt \
             --out out --version "$version" --min-entries 150000 \
-            --jmdict-all sources/jmdict-all.json --min-gloss-entries 1000
+            --jmdict-all sources/jmdict-all.json --min-gloss-entries 1000 \
+            "${strokes[@]}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Check the database
         run: |
@@ -84,6 +96,21 @@ jobs:
               gloss = sqlite3.connect(path[:-len(".json")] + ".sqlite")
               assert gloss.execute("select value from meta where key='schema'").fetchone()[0] == pack["schema"]
               print("ok", path, pack["entries"], "entries", round(pack["compressedBytes"] / 1e6, 1), "MB")
+          import os
+          if os.path.exists("out/learner-strokes.json"):
+              pack = json.load(open("out/learner-strokes.json"))
+              data = gzip.open("out/learner-strokes.sqlite.gz").read()
+              assert len(data) == pack["bytes"], "stroke file size differs from its manifest"
+              assert hashlib.sha256(data).hexdigest() == pack["sha256"], "stroke file checksum differs from its manifest"
+              strokes = sqlite3.connect("out/learner-strokes.sqlite")
+              assert strokes.execute("select value from meta where key='schema'").fetchone()[0] == pack["schema"]
+              assert "KanjiVG" in strokes.execute("select value from meta where key='licence'").fetchone()[0]
+              assert strokes.execute("select count(*) from stroke").fetchone()[0] > 6000
+              for kanji, count in (("猫", 11), ("食", 9), ("一", 1)):
+                  paths = json.loads(strokes.execute("select json from stroke where literal=?", (kanji,)).fetchone()[0])
+                  assert len(paths) == count, (kanji, len(paths))
+              assert "KanjiVG" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the KanjiVG credit"
+              print("ok strokes", pack["entries"], "characters", round(pack["compressedBytes"] / 1e6, 1), "MB")
           PY
       - name: Publish
         env:
@@ -91,8 +118,14 @@ jobs:
           VERSION: ${{ steps.build.outputs.version }}
           ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '0' }}
         run: |
-          notes="Japanese Look Up dictionary for Manga Reader, built $VERSION. Licence: CC BY-SA 4.0, credits in NOTICE.md (JMdict and KANJIDIC2 © Electronic Dictionary Research and Development Group; Kanjium pitch accents; unofficial JLPT levels). Not an app release."
-          files=(out/learner-dict.sqlite.gz out/learner-dict.json out/NOTICE.md out/learner-gloss-*.sqlite.gz out/learner-gloss-*.json)
+          notes="Japanese Look Up dictionary for ato。Reader, built $VERSION. Licence: CC BY-SA 4.0, credits in NOTICE.md (JMdict and KANJIDIC2 © Electronic Dictionary Research and Development Group; Kanjium pitch accents; unofficial JLPT levels). Not an app release."
+          # Stroke order is its own file under its own licence.
+          strokes_db=() strokes_manifest=()
+          if [ -f out/learner-strokes.json ]; then
+            notes="$notes Stroke order (learner-strokes.sqlite.gz): KanjiVG © Ulrich Apel (https://kanjivg.tagaini.net), CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)."
+            strokes_db=(out/learner-strokes.sqlite.gz) strokes_manifest=(out/learner-strokes.json)
+          fi
+          files=(out/learner-dict.sqlite.gz out/learner-dict.json out/NOTICE.md out/learner-gloss-*.sqlite.gz out/learner-gloss-*.json "${strokes_db[@]}" "${strokes_manifest[@]}")
           # The dated release.
           if gh release view "learner-dict-$VERSION" >/dev/null 2>&1; then
             gh release upload "learner-dict-$VERSION" "${files[@]}" --clobber
@@ -119,8 +152,12 @@ jobs:
           if ! gh release view learner-dict-latest >/dev/null 2>&1; then
             gh release create learner-dict-latest --title "Look Up dictionary (latest)" --notes "$notes" --latest=false
           fi
-          gh release upload learner-dict-latest out/learner-dict.sqlite.gz out/learner-gloss-*.sqlite.gz out/NOTICE.md --clobber
+          gh release upload learner-dict-latest out/learner-dict.sqlite.gz out/learner-gloss-*.sqlite.gz "${strokes_db[@]}" out/NOTICE.md --clobber
           gh release upload learner-dict-latest out/learner-dict.json out/learner-gloss-*.json --clobber
+          # The stroke manifest goes up last of all, after its file.
+          if [ ${#strokes_manifest[@]} -gt 0 ]; then
+            gh release upload learner-dict-latest "${strokes_manifest[@]}" --clobber
+          fi
           gh release edit learner-dict-latest --notes "$notes"
       # A failed or blocked monthly build opens (or comments on) an issue, so
       # it's noticed without anyone approving each month. A green run closes it.
