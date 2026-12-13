@@ -1,0 +1,19 @@
+name: KRDict reachability probe (temporary)
+# One-off check: can a GitHub-hosted runner reach the KRDict bulk download?
+# Closed without merging once it has run.
+on: pull_request
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Headers of the JSON, XML and Excel downloads
+        run: |
+          for seq in 223 222 221; do
+            echo "== seq $seq"
+            curl -sS -I -m 60 "https://krdict.korean.go.kr/dicBatchDownload?seq=$seq" || echo "FAILED seq $seq"
+          done
+      - name: Download the JSON file and list it
+        run: |
+          curl -sS -m 600 -o krdict.zip "https://krdict.korean.go.kr/dicBatchDownload?seq=223" && ls -l krdict.zip && unzip -l krdict.zip | tail -5
