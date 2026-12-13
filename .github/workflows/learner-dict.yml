@@ -72,8 +72,12 @@ jobs:
           if grep -q -- '--krdict' tools/learner-dict/build.py && [ -f sources/krdict.zip ]; then
             korean=(--krdict sources/krdict.zip --min-krdict-entries 20000)
           fi
+          # KANJIDIC2 with every language (French, Spanish and Portuguese kanji
+          # meanings) once fetch_sources.sh downloads it, else the English one.
+          kanjidic=sources/kanjidic2-all.json
+          [ -f "$kanjidic" ] || kanjidic=sources/kanjidic2-en.json
           python3 tools/learner-dict/build.py \
-            --jmdict sources/jmdict-eng.json --kanjidic sources/kanjidic2-en.json \
+            --jmdict sources/jmdict-eng.json --kanjidic "$kanjidic" \
             --pitch sources/accents.txt --jlpt sources/jlpt \
             --out out --version "$version" --min-entries 150000 \
             --jmdict-all sources/jmdict-all.json --min-gloss-entries 1000 \
@@ -92,6 +96,12 @@ jobs:
           for word in ("食べる", "猫", "する"):
               assert db.execute("select count(*) from form where text=?", (word,)).fetchone()[0] > 0, word
           assert db.execute("select count(*) from kanji").fetchone()[0] > 5000
+          import os
+          if os.path.exists("sources/kanjidic2-all.json"):
+              # 猫 has French, Spanish and Portuguese meanings in KANJIDIC2.
+              cat = json.loads(db.execute("select json from kanji where literal='猫'").fetchone()[0])
+              assert {"fr", "es", "pt"} <= set(cat.get("m", {})), cat
+              print("ok kanji meanings in", sorted(cat["m"]))
           assert db.execute("select count(*) from pitch").fetchone()[0] > 50000
           assert db.execute("select count(*) from jlpt").fetchone()[0] > 5000
           print("ok", manifest)
@@ -137,7 +147,9 @@ jobs:
           ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '0' }}
         run: |
           notes="Japanese Look Up dictionary for ato。Reader, built $VERSION. Licence: CC BY-SA 4.0, credits in NOTICE.md (JMdict and KANJIDIC2 © Electronic Dictionary Research and Development Group; Kanjium pitch accents; unofficial JLPT levels). Not an app release."
-          if [ -f out/learner-gloss-kor.json ]; then
+          # The KRDict credit stays on the latest release whenever it has the
+          # Korean file, also in a month whose KRDict download failed.
+          if [ -f out/learner-gloss-kor.json ] || gh release view learner-dict-latest --json assets --jq '.assets[].name' 2>/dev/null | grep -qx learner-gloss-kor.json; then
             notes="$notes Korean meanings (learner-gloss-kor.sqlite.gz): 한국어기초사전 (Basic Korean Dictionary) © National Institute of Korean Language (https://krdict.korean.go.kr), CC BY-SA 2.0 KR (https://creativecommons.org/licenses/by-sa/2.0/kr/)."
           fi
           # Stroke order is its own file under its own licence.
