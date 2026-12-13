@@ -13,7 +13,11 @@ name: Look Up dictionary
 # order goes up as its own file, learner-strokes.sqlite.gz with its manifest
 # learner-strokes.json (CC BY-SA 3.0, credited in the same NOTICE.md): the
 # app downloads it the first time the kanji page needs it and never bundles
-# it. Runs on Linux.
+# it. Korean meanings for Japanese words come from the Basic Korean
+# Dictionary (한국어기초사전, KRDict, CC BY-SA 2.0 KR), downloaded each run by
+# fetch_sources.sh, as learner-gloss-kor.sqlite.gz with its manifest; if
+# that download fails, the build goes on without it and the published
+# Korean file stays. Runs on Linux.
 on:
   workflow_dispatch:
     inputs:
@@ -63,12 +67,21 @@ jobs:
           if grep -q -- '--kanjivg' tools/learner-dict/build.py; then
             strokes=(--kanjivg sources/kanjivg.xml --min-stroke-entries 6000)
           fi
+          # Korean meanings (KRDict) once the builder has them and the download worked.
+          korean=()
+          if grep -q -- '--krdict' tools/learner-dict/build.py && [ -f sources/krdict.zip ]; then
+            korean=(--krdict sources/krdict.zip --min-krdict-entries 20000)
+          fi
+          # KANJIDIC2 with every language (French, Spanish and Portuguese kanji
+          # meanings) once fetch_sources.sh downloads it, else the English one.
+          kanjidic=sources/kanjidic2-all.json
+          [ -f "$kanjidic" ] || kanjidic=sources/kanjidic2-en.json
           python3 tools/learner-dict/build.py \
-            --jmdict sources/jmdict-eng.json --kanjidic sources/kanjidic2-en.json \
+            --jmdict sources/jmdict-eng.json --kanjidic "$kanjidic" \
             --pitch sources/accents.txt --jlpt sources/jlpt \
             --out out --version "$version" --min-entries 150000 \
             --jmdict-all sources/jmdict-all.json --min-gloss-entries 1000 \
-            "${strokes[@]}"
+            "${strokes[@]}" "${korean[@]}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Signs every manifest (docs/LOOKUP.md, "Signed releases"): the app
       # refuses a downloaded manifest without a good signature. The script
@@ -92,10 +105,16 @@ jobs:
           for word in ("食べる", "猫", "する"):
               assert db.execute("select count(*) from form where text=?", (word,)).fetchone()[0] > 0, word
           assert db.execute("select count(*) from kanji").fetchone()[0] > 5000
+          import os
+          if os.path.exists("sources/kanjidic2-all.json"):
+              # 猫 has French, Spanish and Portuguese meanings in KANJIDIC2.
+              cat = json.loads(db.execute("select json from kanji where literal='猫'").fetchone()[0])
+              assert {"fr", "es", "pt"} <= set(cat.get("m", {})), cat
+              print("ok kanji meanings in", sorted(cat["m"]))
           assert db.execute("select count(*) from pitch").fetchone()[0] > 50000
           assert db.execute("select count(*) from jlpt").fetchone()[0] > 5000
           print("ok", manifest)
-          import glob
+          import glob, os
           packs = sorted(glob.glob("out/learner-gloss-*.json"))
           assert packs, "no meanings files"
           for path in packs:
@@ -105,6 +124,15 @@ jobs:
               gloss = sqlite3.connect(path[:-len(".json")] + ".sqlite")
               assert gloss.execute("select value from meta where key='schema'").fetchone()[0] == pack["schema"]
               print("ok", path, pack["entries"], "entries", round(pack["compressedBytes"] / 1e6, 1), "MB")
+          if os.path.exists("out/learner-gloss-kor.json"):
+              korean = sqlite3.connect("out/learner-gloss-kor.sqlite")
+              assert "CC BY-SA 2.0 KR" in korean.execute("select value from meta where key='licence'").fetchone()[0]
+              assert korean.execute("select count(*) from gloss").fetchone()[0] > 20000
+              # 食べる (JMdict 1358280) is 먹다 in KRDict.
+              senses = json.loads(korean.execute("select json from gloss where entry=1358280").fetchone()[0])
+              assert any("먹다" in s["g"] for s in senses), senses
+              assert "한국어기초사전" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the KRDict credit"
+              print("ok Korean meanings")
           import os
           if os.path.exists("out/learner-strokes.json"):
               pack = json.load(open("out/learner-strokes.json"))
@@ -128,6 +156,11 @@ jobs:
           ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '0' }}
         run: |
           notes="Japanese Look Up dictionary for ato。Reader, built $VERSION. Licence: CC BY-SA 4.0, credits in NOTICE.md (JMdict and KANJIDIC2 © Electronic Dictionary Research and Development Group; Kanjium pitch accents; unofficial JLPT levels). Not an app release."
+          # The KRDict credit stays on the latest release whenever it has the
+          # Korean file, also in a month whose KRDict download failed.
+          if [ -f out/learner-gloss-kor.json ] || gh release view learner-dict-latest --json assets --jq '.assets[].name' 2>/dev/null | grep -qx learner-gloss-kor.json; then
+            notes="$notes Korean meanings (learner-gloss-kor.sqlite.gz): 한국어기초사전 (Basic Korean Dictionary) © National Institute of Korean Language (https://krdict.korean.go.kr), CC BY-SA 2.0 KR (https://creativecommons.org/licenses/by-sa/2.0/kr/)."
+          fi
           # Stroke order is its own file under its own licence.
           strokes_db=() strokes_manifest=()
           if [ -f out/learner-strokes.json ]; then

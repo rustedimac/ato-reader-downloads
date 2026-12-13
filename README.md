@@ -16,4 +16,7 @@ edit them in the app repo, not here.
 
 The dictionary is CC BY-SA 4.0: JMdict and KANJIDIC2 © Electronic Dictionary
 Research and Development Group, Kanjium pitch accents, unofficial JLPT
-levels. `NOTICE.md` ships with every release.
+levels. `NOTICE.md` ships with every release. The Korean meanings file
+(`learner-gloss-kor`) keeps its source's licence, CC BY-SA 2.0 KR:
+한국어기초사전 (Basic Korean Dictionary) © National Institute of Korean
+Language, downloaded from https://krdict.korean.go.kr each build.
