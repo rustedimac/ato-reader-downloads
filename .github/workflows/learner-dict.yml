@@ -96,10 +96,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Only a copy downloaded this run (here or by another runner) is kept
+          # for later runs, so a stale copy never renews itself.
+          [ -f sources/krdict.zip ] && echo "KRDICT_LIVE=1" >> "$GITHUB_ENV"
           if [ ! -f sources/krdict.zip ]; then
             found="$(ls krdict-tries/*/krdict.zip 2>/dev/null | head -n 1 || true)"
             if [ -n "$found" ]; then
-              cp "$found" sources/krdict.zip && echo "KRDict from another runner"
+              cp "$found" sources/krdict.zip && echo "KRDict from another runner" && echo "KRDICT_LIVE=1" >> "$GITHUB_ENV"
             else
               id="$(gh api "repos/${{ github.repository }}/actions/artifacts?name=krdict-source&per_page=1" --jq '.artifacts[] | select(.expired | not) | .id' || true)"
               if [ -n "$id" ] && gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > krdict-saved.zip \
@@ -112,7 +115,7 @@ jobs:
             fi
           fi
       - uses: actions/upload-artifact@v4
-        if: ${{ hashFiles('sources/krdict.zip') != '' }}
+        if: ${{ env.KRDICT_LIVE == '1' }}
         with:
           name: krdict-source
           path: sources/krdict.zip
