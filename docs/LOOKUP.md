@@ -77,6 +77,9 @@ Tests: docs/TESTING_GUIDE.md section 3.13.
     sideways): a 380 pt side panel on the right, with a close button.
   - When the sheet or bottom panel would cover the held bubble, the page
     moves up just enough to clear it (never past the top of the screen).
+    While the panel is up, the reader's page background fills the screen
+    behind the page, so the screen behind the reader never shows below a
+    raised page (John, 2026-12-14).
 - In the panel: tap a word chip to see its card; **Could also be** offers
   the other dictionary entries the printed form can be (分かって: 分かる or
   分かつ). **Speak** reads the sentence or the word with the chosen
@@ -225,8 +228,9 @@ Speech (the default since 2026-12-07; `LookupWordKind`, from the
 entry's first meaning: noun blue, verb green, adjective purple, adverb teal;
 particles and expressions stay grey; cool hues only, since orange means
 progress and red problems), JLPT Level (above), or None (every chip grey). The chip's VoiceOver
-value and the ⓘ legend follow the choice; the card names the level and the
-part of speech in text either way.
+value and the ⓘ legend follow the choice, the legend's title included
+("Word colors: part of speech", "Word colors: JLPT level", or just "Word
+colors"); the card names the level and the part of speech in text either way.
 
 **Saved words.** A word already in the Word List carries its book
 (`character.book.closed.fill`) after the text, in any colour or state,
@@ -268,28 +272,24 @@ link straight into that Settings page). One setting for the app
 
 ## Which iOS
 
-| | iOS 18 | iOS 26 and later |
-| --- | --- | --- |
-| Horizontal text | Read | Read |
-| Vertical text (most manga bubbles) | Not read: in the iOS 18.5 simulator the system's text recognition returns nothing for vertical columns (CI, 2026-11-30). Not yet checked on a real iOS 18 device. | Read (iOS 26.2 simulators, macOS 26) |
-| Translate Sentence | iOS 18 route (system download sheet) | iOS 26.4: high-fidelity model where Apple Intelligence is on |
-
-`LookupUITests.testVerticalBubbleShowsTheDictionaryForm` runs on iOS 26
-and later only and says why when skipped; the other Look Up UI tests use
-the horizontal bubble so they run on every supported iOS.
+The app needs iOS 26 (docs/IOS.md), so horizontal and vertical text are
+read on every supported iOS (iOS 18's text recognition returned nothing
+for vertical columns, which is one reason the minimum went up).
+Translate Sentence uses the system's download sheet route, and from
+iOS 26.4 the high-fidelity model where Apple Intelligence is on.
 
 ## How it works
 
 | Step | Where | Notes |
 | --- | --- | --- |
-| Read the page | `PageTextRecognizer` (iOS) | Vision's `RecognizeTextRequest` (iOS 18), accurate level, Japanese. On iOS 26 it reads vertical columns, which the older `VNRecognizeTextRequest` can't (see Which iOS). Nothing is read ahead: a hold reads the area under the finger (`PageTextRecognizer.text(in:…)`, `LookupSession.read(at:)`), drawn at twice its size first (raw pages are often narrower than the screen and their columns ~28 px wide: over 122 bubbles from 9 series the character error rate fell from 4.9% to 4.2% and lost columns from 5 to 4, 2026-12-03), never cached on disk. Lines are grouped into bubbles by the drawn balloon around them (`BalloonFinder`: the light region inside the outline, found by filling outward from each line), so a bubble whose columns start at different heights reads whole and neighbouring balloons stay apart; text outside a closed outline falls back to the lines' positions. Only with VoiceOver running is a page read whole (and cached) as it comes on screen. |
+| Read the page | `PageTextRecognizer` (iOS) | Vision's `RecognizeTextRequest`, accurate level, Japanese. It reads vertical columns, which the older `VNRecognizeTextRequest` can't (see Which iOS). Nothing is read ahead: a hold reads the area under the finger (`PageTextRecognizer.text(in:…)`, `LookupSession.read(at:)`), drawn at twice its size first (raw pages are often narrower than the screen and their columns ~28 px wide: over 122 bubbles from 9 series the character error rate fell from 4.9% to 4.2% and lost columns from 5 to 4, 2026-12-03), never cached on disk. Lines are grouped into bubbles by the drawn balloon around them (`BalloonFinder`: the light region inside the outline, found by filling outward from each line), so a bubble whose columns start at different heights reads whole and neighbouring balloons stay apart; text outside a closed outline falls back to the lines' positions. Only with VoiceOver running is a page read whole (and cached) as it comes on screen. |
 | Long strips | `PageTextTiling` (MangaCore) | A page taller than 1.5 screens is read in tiles 1.5 screens tall with 20 % overlap; a line two tiles both read is kept once. The vertical reader keeps pages as column-width tiles (`WebtoonPageImage`); `WebtoonLookup.render` draws one scan tile at a time from them, never one huge bitmap. |
 | Group into bubbles | `PageTextGrouping` | Vertical columns read right to left, horizontal lines top to bottom; lines without Japanese are dropped. Only lines whose characters are about the same size join (a caption's big lettering and the small narration beside it stay two texts). Furigana (small kana-only lines on a column's right or above a row, `separatingRuby`) is left out; when a page has any, `PageTextRecognizer` paints it white and reads the page again, because furigana pressed against a column also garbles the column's own reading. iOS 27 can read a tight vertical bubble across its columns, as a stack of short rows ("を明", "集日", …); a stack of 3 or more equally short rows that is taller than wide is rebuilt into columns from its characters' boxes (`columnsFromRows`). |
 | Cache | `PageTextCache` | In memory and in Caches/LookUpPageText under a hashed page key, trimmed by size; `PageText.currentVersion` redoes older entries. A guest keeps nothing on disk. |
 | Hold → character | `ReaderPageMenu`, `LookupSession.spot(atScreen:)`, `LookupSession.read(at:)`, `PageTextBubble.characterIndex` | The overlay takes no touches and draws nothing until a hold finds text. Each page overlay reports where it sits on screen (it moves with page turns and zoom), and each loaded page hands its picture to the session (`register(page:source:)`, the newest 6 kept). A finger that comes down starts a read of the area under it; if a bubble lies within 6 pt of the finger, it fills in over what is left of `LookupHold.duration` (no extra wait after a read that outlasted the hold) and the panel opens unless the finger moves 10 pt. Each read is one recognition pass; when it finds furigana, a second pass with the furigana painted out (`PageTextRecognizer.heldText`, `refine`) runs after the panel opens and replaces the panel's text only when the text differs and nothing was picked, spoken or translated on the panel yet. The recognizer is warmed up once per launch when a reader page registers (`PageTextRecognizer.warmUp`). Timings are logged (category LookUp: each read's ms, the open time). Moving the finger, or lifting it before 0.4 s, stops the read; a finger lifted after that while the text is still being read lets the read finish, and Look Up opens then if it found text (reads take about half a second each in the simulator; the log shows the device's). A hold off text does nothing, and its release (after 0.4 s) doesn't count as a tap. A read area grows by half the page's width on each side the held bubble runs into, up to 3 times. The vertical reader is UIKit: the hold asks `WebtoonStripController.lookupSpot(atWindowPoint:)`, and `WebtoonLookupLayer` (hosted in each strip page) hands over the page's tiles and draws the highlight. |
 | Split into words | `WordFinder` | Longest dictionary match at each position, with a few rules so particles don't swallow the next word, counters and context readings follow the tokenizer's hint, and kana-only words get no furigana. |
 | Conjugations | `Deinflector` | Rule tables written from grammar references for this app (no GPL/AGPL code copied): godan, ichidan, する / 来る, polite forms, て-form auxiliaries, colloquial contractions (てる, とく, ちゃう), い-adjectives. The card says how the form is built: "集めてる = 集める + て-form + progressive (てる)". Slang and emphasis: an ee-slur (すげー → すごい), a drawn-out ending (あついー), and, only when the printed form is no word at all, a stretch inside the word (`stretchedSpellings`): extra っ (あっっつい, only adjectives, adverbs and exclamations), mid-word ー / 〜, a small vowel repeating the one before (すごぉい), a final kana written small (おいしぃ), a kana said three times (すごいいい). The card says "あっっつい = あつい, stretched for emphasis". |
-| Card | `LookupCard`, `LookupPanel` | Readable part-of-speech names (never tag codes), Tokyo pitch pattern drawn over the reading, JLPT level as a plain "JLPT N3" with an ⓘ that explains the source once (no official lists since 2010; Jonathan Waller's lists; John, 2026-12-03), up to four meanings per kanji; a tap on a kanji opens its page (`LookupKanjiDetail`): every meaning, on and kun readings, strokes and grade, and up to 12 common words written with it, shortest first (`LookupDictionary.words(containing:)`, a scan of the forms, off the main thread). One level only (John, 2026-12-07): nothing on the page opens another, so the close button or one swipe down is back on the card. Under the character, its **stroke order** (`LookupStrokeOrderView`): KanjiVG's strokes drawn in one by one, the current stroke in the accent colour over a faint copy of the whole character, each numbered where it starts, with a Replay button; Reduce Motion shows the finished drawing. The strokes are their own small download (below), fetched the first time a kanji page opens; until then, or offline, the section is left out. |
+| Card | `LookupCard`, `LookupPanel` | Readable part-of-speech names (never tag codes), Tokyo pitch pattern drawn over the reading, JLPT level as a plain "JLPT N3" with an ⓘ that explains the source once (no official lists since 2010; Jonathan Waller's lists; John, 2026-12-03), up to four meanings per kanji; a tap on a kanji opens its page (`LookupKanjiDetail`): every meaning, on and kun readings, strokes and grade, and up to 12 common words written with it, shortest first (`LookupDictionary.words(containing:)`, a scan of the forms, off the main thread). One level only (John, 2026-12-07): nothing on the page opens another, so the close button or one swipe down is back on the card. Under the character, its **stroke order** (`LookupStrokeOrderView`): KanjiVG's strokes drawn in one by one (0.45 s each, on a clock started when the page shows it), the current stroke in the accent colour over a faint copy of the whole character, each numbered as it starts, with a Replay button that starts again from the first stroke at any point; Reduce Motion shows the finished drawing. The strokes are their own small download (below), fetched the first time a kanji page opens; until then, or offline, the section is left out. |
 
 ## Meaning in context
 
