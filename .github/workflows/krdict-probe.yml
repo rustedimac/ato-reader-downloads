@@ -81,7 +81,8 @@ jobs:
               p = "out/learner-ko-%s.sqlite" % lang
               if os.path.exists(p):
                   db = sqlite3.connect(p)
-                  r = db.execute("select g.json from gloss g where g.entry=(select entry from form where text='학교' limit 1)").fetchone()
+                  db.execute("attach 'out/learner-ko.sqlite' as base")
+                  r = db.execute("select g.json from gloss g where g.entry=(select entry from base.form where text='학교' limit 1)").fetchone()
                   lines.append("ko-%s 학교 %s" % (lang, r and r[0][:300]))
           open("probe/summary.txt", "w", encoding="utf-8").write("\n".join(lines) + "\n")
           PY
