@@ -71,6 +71,10 @@ jobs:
           korean=()
           if grep -q -- '--krdict' tools/learner-dict/build.py && [ -f sources/krdict.zip ]; then
             korean=(--krdict sources/krdict.zip --min-krdict-entries 20000)
+            # The Korean dictionary (learner-ko*) once the builder has it.
+            if grep -q -- '--min-korean-entries' tools/learner-dict/build.py; then
+              korean+=(--min-korean-entries 40000)
+            fi
           fi
           # KANJIDIC2 with every language (French, Spanish and Portuguese kanji
           # meanings) once fetch_sources.sh downloads it, else the English one.
@@ -133,6 +137,34 @@ jobs:
               assert any("먹다" in s["g"] for s in senses), senses
               assert "한국어기초사전" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the KRDict credit"
               print("ok Korean meanings")
+          # Vietnamese, Thai, Indonesian, Mongolian and Arabic meanings, via Korean.
+          for lang in ("vie", "tha", "ind", "mon", "ara"):
+              if os.path.exists("out/learner-gloss-%s.json" % lang):
+                  pivot = sqlite3.connect("out/learner-gloss-%s.sqlite" % lang)
+                  assert pivot.execute("select value from meta where key='via'").fetchone()[0] == "kor", lang
+                  senses = json.loads(pivot.execute("select json from gloss where entry=1358280").fetchone()[0])
+                  assert any(s.get("v") == "먹다" for s in senses), (lang, senses)
+                  print("ok", lang, "via Korean")
+          # The Korean dictionary: a base file and one meanings file per language.
+          korean_packs = sorted(glob.glob("out/learner-ko*.json"))
+          for path in korean_packs:
+              pack = json.load(open(path))
+              data = gzip.open("out/" + pack["file"]).read()
+              assert hashlib.sha256(data).hexdigest() == pack["sha256"], path
+              db_ko = sqlite3.connect(path[:-len(".json")] + ".sqlite")
+              assert db_ko.execute("select value from meta where key='schema'").fetchone()[0] == pack["schema"], path
+              assert "CC BY-SA 2.0 KR" in db_ko.execute("select value from meta where key='licence'").fetchone()[0], path
+              print("ok", path, pack["entries"], "entries", round(pack["compressedBytes"] / 1e6, 1), "MB")
+          if os.path.exists("out/learner-ko.json"):
+              base = sqlite3.connect("out/learner-ko.sqlite")
+              assert base.execute("select count(*) from entry").fetchone()[0] > 40000
+              rows = base.execute("select entry.json from form join entry on entry.id = form.entry where form.text = '학교'").fetchall()
+              assert any(json.loads(r[0]).get("o") == "學校" for r in rows), rows
+              english = sqlite3.connect("out/learner-ko-eng.sqlite")
+              entry = base.execute("select entry from form where text = '학교'").fetchone()[0]
+              senses = json.loads(english.execute("select json from gloss where entry = ?", (entry,)).fetchone()[0])
+              assert any("school" in (s or {}).get("g", []) for s in senses), senses
+              print("ok Korean dictionary")
           import os
           if os.path.exists("out/learner-strokes.json"):
               pack = json.load(open("out/learner-strokes.json"))
@@ -167,7 +199,15 @@ jobs:
             notes="$notes Stroke order (learner-strokes.sqlite.gz): KanjiVG © Ulrich Apel (https://kanjivg.tagaini.net), CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)."
             strokes_db=(out/learner-strokes.sqlite.gz) strokes_manifest=(out/learner-strokes.json)
           fi
-          files=(out/learner-dict.sqlite.gz out/learner-dict.json out/NOTICE.md out/learner-gloss-*.sqlite.gz out/learner-gloss-*.json "${strokes_db[@]}" "${strokes_manifest[@]}")
+          # The Korean dictionary (learner-ko*), when this run built it.
+          korean_db=() korean_manifest=()
+          if [ -f out/learner-ko.json ]; then
+            korean_db=(out/learner-ko*.sqlite.gz) korean_manifest=(out/learner-ko*.json)
+          fi
+          if [ -f out/learner-ko.json ] || gh release view learner-dict-latest --json assets --jq '.assets[].name' 2>/dev/null | grep -qx learner-ko.json; then
+            notes="$notes Korean dictionary (learner-ko*.sqlite.gz) and the Vietnamese, Thai, Indonesian, Mongolian and Arabic meanings via Korean: also 한국어기초사전, CC BY-SA 2.0 KR."
+          fi
+          files=(out/learner-dict.sqlite.gz out/learner-dict.json out/NOTICE.md out/learner-gloss-*.sqlite.gz out/learner-gloss-*.json "${strokes_db[@]}" "${strokes_manifest[@]}" "${korean_db[@]}" "${korean_manifest[@]}")
           # The dated release.
           if gh release view "learner-dict-$VERSION" >/dev/null 2>&1; then
             gh release upload "learner-dict-$VERSION" "${files[@]}" --clobber
@@ -196,6 +236,11 @@ jobs:
           fi
           gh release upload learner-dict-latest out/learner-dict.sqlite.gz out/learner-gloss-*.sqlite.gz "${strokes_db[@]}" out/NOTICE.md --clobber
           gh release upload learner-dict-latest out/learner-dict.json out/learner-gloss-*.json --clobber
+          # The Korean dictionary: its databases first, then their manifests.
+          if [ ${#korean_db[@]} -gt 0 ]; then
+            gh release upload learner-dict-latest "${korean_db[@]}" --clobber
+            gh release upload learner-dict-latest "${korean_manifest[@]}" --clobber
+          fi
           # The stroke manifest goes up last of all, after its file.
           if [ ${#strokes_manifest[@]} -gt 0 ]; then
             gh release upload learner-dict-latest "${strokes_manifest[@]}" --clobber
