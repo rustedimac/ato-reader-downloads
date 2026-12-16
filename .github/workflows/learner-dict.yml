@@ -79,16 +79,24 @@ jobs:
           sparse-checkout: tools/learner-dict
       - name: Use the app repo's builder
         run: mkdir -p tools && cp -r app/tools/learner-dict tools/
-      - name: Download sources
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tools/learner-dict/fetch_sources.sh sources
       - uses: actions/download-artifact@v4
-        if: ${{ hashFiles('sources/krdict.zip') == '' }}
         continue-on-error: true
         with:
           pattern: krdict-*
           path: krdict-tries
+      # Another runner's KRDict copy goes in first; fetch_sources.sh then uses
+      # it as is instead of downloading again.
+      - name: KRDict from another runner
+        run: |
+          found="$(ls krdict-tries/*/krdict.zip 2>/dev/null | head -n 1 || true)"
+          if [ -n "$found" ]; then
+            mkdir -p sources && cp "$found" sources/krdict.zip
+            echo "KRDict from another runner"
+          fi
+      - name: Download sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/learner-dict/fetch_sources.sh sources
       # KRDict from a runner that reached it, else the copy the last good
       # run kept (90 days), else none: the build then skips Korean and the
       # published Korean files stay.
