@@ -319,6 +319,14 @@ jobs:
           if [ ${#strokes_manifest[@]} -gt 0 ]; then
             gh release upload learner-dict-latest "${strokes_manifest[@]}" --clobber
           fi
+          # The index of every pack, which the app reads instead of one
+          # manifest per pack. Made from the release's own manifests, so packs
+          # this run didn't rebuild stay listed; uploaded after them all.
+          mkdir index
+          gh release download learner-dict-latest -p 'learner-*.json' -D index
+          python3 tools/learner-dict/index.py index
+          python3 -c 'import json; assert all(p["manifest"].get("signature") for p in json.load(open("index/learner-index.json"))["packs"]), "unsigned pack"'
+          gh release upload learner-dict-latest index/learner-index.json --clobber
           gh release edit learner-dict-latest --notes "$notes"
       # A failed or blocked monthly build opens (or comments on) an issue, so
       # it's noticed without anyone approving each month. A green run closes it.
