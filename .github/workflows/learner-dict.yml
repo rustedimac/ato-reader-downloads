@@ -25,6 +25,9 @@ on:
         description: Publish to learner-dict-latest even if it has under 95% of the current entries
         type: boolean
         default: false
+      app_ref:
+        description: App repo branch to take the builder from (empty = main), to publish a new file before the app that reads it merges
+        default: ""
   schedule:
     - cron: "0 9 3 * *"   # the 3rd of each month
 
@@ -75,6 +78,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: rustedimac/appletvmangareader
+          ref: ${{ inputs.app_ref }}
           path: app
           sparse-checkout: tools/learner-dict
       - name: Use the app repo's builder
@@ -303,6 +307,16 @@ jobs:
               sys.exit(f"::error::new build has {new} entries, under 95% of the current {old}; not publishing to learner-dict-latest")
           PY
           fi
+          # The index of every pack, which the app reads instead of one
+          # manifest per pack: the published manifests with this run's over
+          # them, so packs this run didn't rebuild stay listed. Made before
+          # anything goes to learner-dict-latest, so a failure here leaves
+          # that release as it was.
+          mkdir index
+          gh release download learner-dict-latest -p 'learner-*.json' -D index || echo "no manifests in learner-dict-latest yet"
+          cp out/learner-*.json index/
+          python3 tools/learner-dict/index.py index
+          python3 -c 'import json; assert all(p["manifest"].get("signature") for p in json.load(open("index/learner-index.json"))["packs"]), "unsigned pack"'
           # The fixed release the app reads. The database goes up before the
           # manifest, so the manifest never names a file that isn't there yet.
           if ! gh release view learner-dict-latest >/dev/null 2>&1; then
@@ -319,6 +333,7 @@ jobs:
           if [ ${#strokes_manifest[@]} -gt 0 ]; then
             gh release upload learner-dict-latest "${strokes_manifest[@]}" --clobber
           fi
+          gh release upload learner-dict-latest index/learner-index.json --clobber
           gh release edit learner-dict-latest --notes "$notes"
       # A failed or blocked monthly build opens (or comments on) an issue, so
       # it's noticed without anyone approving each month. A green run closes it.
