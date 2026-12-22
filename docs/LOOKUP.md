@@ -8,6 +8,8 @@ pitch pattern, the meanings, a JLPT level (its ⓘ says where levels come from) 
 page is never repainted or translated in place, and no text leaves the
 device: recognition, word splitting and lookups all run on the iPhone or
 iPad. The only network use is downloading the dictionary.
+Korean pages work the same way, with a Korean dictionary ("Korean pages",
+below).
 
 Apple TV has no Look Up (no touch, and the TV is read from across the room).
 The shared code in MangaCore (`Learner/`) still builds for tvOS.
@@ -398,8 +400,9 @@ translation that matches some of them keeps only those ("hot": 暑い and 熱い
 The app downloads one SQLite file (about 20 MB, 65 MB installed) the first
 time Look Up needs it, and checks for a newer one once a month while Look Up
 is in use. Settings > Default Reader Settings > Japanese Look Up >
-Dictionary shows it, deletes it, and links to **Dictionary Sources**, the
-credits screen the licences ask for.
+Dictionary shows it, deletes it, and links to **Meanings in Other
+Languages** (download or delete each language's file) and **Dictionary
+Sources**, the credits screen the licences ask for.
 
 **Sources and licence.** The database is built from:
 
@@ -440,6 +443,20 @@ app reads, both in that repo. (Releases up to 2026-12-04 are in this repo;
 builds that predate the move still read them.) The database is uploaded before the manifest, so the manifest
 never names a file that isn't there yet.
 
+**One index of every pack.** `learner-index.json` in `learner-dict-latest`
+lists every file there: its name, languages (the one read, then the one it
+is explained in), licence, credit line and its own signed manifest (size,
+checksum). `tools/learner-dict/index.py` writes it from that
+release's manifests with this run's new ones over them, before anything is
+uploaded, so a month without
+KRDict keeps the published Korean files listed. It holds the licence and
+credit of each kind of pack; a pack it doesn't know stops the run. The app
+reads only the index (`LookupPackIndex`): for sizes, downloads, Meanings in
+Other Languages and the Files section of Dictionary Sources. It keeps the
+last one on the device for offline use. The credits above Files are built
+into the app, so they show without the internet. The manifest beside each
+file stays published for builds that predate the index.
+
 To build one locally (about 10 s):
 
 ```bash
@@ -447,7 +464,7 @@ tools/learner-dict/fetch_sources.sh sources
 python3 tools/learner-dict/build.py --jmdict sources/jmdict-eng.json --kanjidic sources/kanjidic2-all.json --pitch sources/accents.txt --jlpt sources/jlpt --out out
 ```
 
-**Installing** (`LookupDictionaryFiles`, `LookupModel`). The manifest must
+**Installing** (`LookupDictionaryFiles`, `LookupModel`). The pack's manifest must
 carry this build's schema version (`LookupDictionarySchema.version`;
 otherwise "The dictionary needs a newer version of the app.") and name a
 plain file in the same release, never a path or address. The download is
@@ -465,8 +482,8 @@ too. The release build signs them with `tools/learner-dict/sign_manifests.py`
 using the secret `LOOKUP_SIGNING_KEY` of `ato-reader-downloads`, and checks
 each signature against `tools/learner-dict/signing-key.pub` first, so a
 wrong secret fails the build. The app holds the same public key
-(`LookupDictionaryRelease.signingKey`) and refuses a downloaded manifest
-without a good signature (`verifiedManifest`, shown as a bad download; the
+(`LookupDictionaryRelease.signingKey`) and leaves out any pack in
+the index without a good signature (`LookupPackIndex.verified`, shown as not available yet; the
 installed dictionary keeps working). A new key needs an app update with the
 new public key. A copy of the private key is in the maintainer's login
 keychain.
@@ -480,7 +497,7 @@ jmdict-simplified's all-languages JSON (`build.py --jmdict-all`):
 (`LookupGlossSchema`). Non-English meanings in JMdict are senses of their
 own, usually without parts of speech; a sense without them borrows the
 English senses' when those all agree. The app downloads a language the
-first time a card asks for it, keeps it beside the dictionary
+first time a card asks for it, or from Meanings in Other Languages, keeps it beside the dictionary
 (`LookupDictionaryFiles(kind: .glosses)`), and reads it with
 `LookupGlossDictionary`. Same licence as the dictionary.
 
@@ -513,7 +530,8 @@ meanings; the manifest's `via` is `kor`.
 ### Korean dictionary (reading Korean)
 
 The same `--krdict` run also builds a Korean-to-other-languages dictionary
-(`tools/learner-dict/korean.py`). No screen uses these files yet.
+(`tools/learner-dict/korean.py`). The reader uses them on Korean pages
+("Korean pages", below).
 Like every dictionary here they are downloads only; none ship in the app.
 
 - `learner-ko.sqlite.gz` + `learner-ko.json`, schema `ko1`: every KRDict
@@ -547,6 +565,58 @@ adjective forms it finds the headword for 99.9% (the rest are mostly
 typing slips in KRDict). Each match lists the endings taken off
 ("past (었)", "polite (요)").
 
+## Korean pages
+
+Look Up also reads Korean (KRDict words, explained in the panel's language).
+
+**Which language a page is.** Each series has a **Page Language** setting
+under Look Up (reader menu, and Default Reader Settings for the global
+default): Automatic, Japanese or Korean (`LookUpPageLanguage`). Automatic
+reads the page as Japanese first and stops there when that read is mostly
+kana (a quarter or more of its Japanese characters) with a mean confidence
+of 0.5 or more (`japaneseIsSure`). Otherwise it reads the page as Korean
+too and keeps the read with more of its own script (kana and kanji, or
+Hangul), each line weighted by its confidence; Japanese wins ties
+(`prefersKorean`), so a kanji-only bubble stays Japanese. Japanese
+recognition often reads Hangul as nothing, so an empty Japanese read still
+gets a Korean one (`PageTextRecognizer.firstLines`). Changing Page Language
+forgets what was already read on the page. Korean skips
+the second, furigana read. Korean lines keep their spaces
+(`PageText.withoutSpaces`), so words stay apart.
+
+**Words.** `KoreanWordFinder.segment` splits a held line at spaces, and
+splits a word again where a known word starts it; `tokens` turns that into
+the panel's chips. A word is looked up as written, then through the
+deinflector, then by shorter starts down to two syllables ("X: part of Y").
+Matches are ranked: real words before affixes, fewer endings taken off, a
+form KRDict lists itself, easier KRDict level, pronouns first.
+
+**The card** (`LookupCard(korean:language:glosses:)`): the dictionary form,
+how the printed form is built ("먹었어요 = 먹다 + past (었) + informal (어) +
+polite (요)"), the pronunciation when it differs, the hanja or loanword
+origin, the KRDict level (Beginner, Intermediate, Advanced), the part of
+speech, and each sense with its meanings in the panel's language, the
+explanation in that language, KRDict's Korean definition and up to two
+examples. Korean Look Up has no Save Word, Save Phrase, JLPT, kanji or
+furigana. Speak and Translate Sentence use Korean.
+
+**Which meanings.** The panel's language picks the `learner-ko-<code>` file
+(`KoreanDictionaryRelease.packCode`: English, Japanese, Chinese, French,
+Spanish, Russian, Mongolian, Vietnamese, Thai, Indonesian, Arabic; Korean
+shows the Korean definitions alone). Another language, or a file not yet
+downloaded, shows English and says so; with no English file either, the
+card shows the Korean definitions.
+
+**Downloads** (`KoreanLookupModel`). Nothing Korean ships in the app. The
+first hold on Korean text with no Korean dictionary shows a prompt in the
+panel with the download size, and nothing downloads until Download is
+tapped. Once `learner-ko` is in, the first card fetches the meanings file
+for the panel's language. A card in a language whose file is
+missing starts that download once a launch. Settings > Default Reader
+Settings > Japanese Look Up > Korean Dictionary shows the base file and each
+language's file with its size, to download or delete. Files come from the
+same index, signing and checks as the Japanese ones.
+
 ## Testing in the simulator
 
 Debug builds take launch arguments (the simulator reads the Mac's files):
@@ -555,6 +625,7 @@ Debug builds take launch arguments (the simulator reads the Mac's files):
 | --- | --- |
 | `-lookupDictionaryFixture <fixture.json>` | Builds a dictionary from the test fixture (UI tests) |
 | `-lookupDictionary <file.sqlite>` | Uses a dictionary file, e.g. one built with `build.py` |
+| `-lookupPackIndex <index.json>` | Uses that index of packs instead of the published one (it must be signed) |
 | `-lookupDictionaryRelease unpublished` | Answers as if no dictionary has been released, without the network |
 | `-readerDemo -readerDemoJapanese 1` | Demo reader whose first two pages carry Japanese drawn in code (vertical and horizontal bubbles, a sound effect) |
 | `-readerLookUp 0` or `1` | Turns Hold Text to Look Up off or on in the demo reader (on by default) |
