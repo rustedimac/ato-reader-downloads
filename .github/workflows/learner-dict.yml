@@ -154,6 +154,11 @@ jobs:
               korean+=(--min-korean-entries 40000)
             fi
           fi
+          # Chinese meanings (Chinese Wiktionary) once the builder has them and the download worked.
+          chinese=()
+          if grep -q -- '--zhwikt' tools/learner-dict/build.py && [ -d sources/zhwikt ]; then
+            chinese=(--zhwikt sources/zhwikt --min-zhwikt-entries 15000)
+          fi
           # KANJIDIC2 with every language (French, Spanish and Portuguese kanji
           # meanings) once fetch_sources.sh downloads it, else the English one.
           kanjidic=sources/kanjidic2-all.json
@@ -163,7 +168,7 @@ jobs:
             --pitch sources/accents.txt --jlpt sources/jlpt \
             --out out --version "$version" --min-entries 150000 \
             --jmdict-all sources/jmdict-all.json --min-gloss-entries 1000 \
-            "${strokes[@]}" "${korean[@]}"
+            "${strokes[@]}" "${korean[@]}" "${chinese[@]}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Signs every manifest (docs/LOOKUP.md, "Signed releases"): the app
       # refuses a downloaded manifest without a good signature. The script
@@ -215,6 +220,15 @@ jobs:
               assert any("먹다" in s["g"] for s in senses), senses
               assert "한국어기초사전" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the KRDict credit"
               print("ok Korean meanings")
+          if os.path.exists("out/learner-gloss-zho.json"):
+              chinese = sqlite3.connect("out/learner-gloss-zho.sqlite")
+              assert "Wiktionary" in chinese.execute("select value from meta where key='licence'").fetchone()[0]
+              assert chinese.execute("select count(*) from gloss").fetchone()[0] > 15000
+              # 食べる (JMdict 1358280) is 吃 in Chinese Wiktionary.
+              senses = json.loads(chinese.execute("select json from gloss where entry=1358280").fetchone()[0])
+              assert any("吃" in g for s in senses for g in s["g"]), senses
+              assert "Chinese Wiktionary" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the Wiktionary credit"
+              print("ok Chinese meanings")
           # Vietnamese, Thai, Indonesian, Mongolian and Arabic meanings, via Korean.
           for lang in ("vie", "tha", "ind", "mon", "ara"):
               if os.path.exists("out/learner-gloss-%s.json" % lang):
@@ -270,6 +284,9 @@ jobs:
           # Korean file, also in a month whose KRDict download failed.
           if [ -f out/learner-gloss-kor.json ] || gh release view learner-dict-latest --json assets --jq '.assets[].name' 2>/dev/null | grep -qx learner-gloss-kor.json; then
             notes="$notes Korean meanings (learner-gloss-kor.sqlite.gz): 한국어기초사전 (Basic Korean Dictionary) © National Institute of Korean Language (https://krdict.korean.go.kr), CC BY-SA 2.0 KR (https://creativecommons.org/licenses/by-sa/2.0/kr/)."
+          fi
+          if [ -f out/learner-gloss-zho.json ] || gh release view learner-dict-latest --json assets --jq '.assets[].name' 2>/dev/null | grep -qx learner-gloss-zho.json; then
+            notes="$notes Chinese meanings (learner-gloss-zho.sqlite.gz): Chinese Wiktionary (https://zh.wiktionary.org) contributors, extracted by Kaikki.org (https://kaikki.org), CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
           fi
           # Stroke order is its own file under its own licence.
           strokes_db=() strokes_manifest=()
