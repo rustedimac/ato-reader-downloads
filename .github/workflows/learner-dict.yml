@@ -220,15 +220,23 @@ jobs:
               assert any("먹다" in s["g"] for s in senses), senses
               assert "한국어기초사전" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the KRDict credit"
               print("ok Korean meanings")
+          # A bad Chinese file is left out (the published one stays), never the Japanese files.
           if os.path.exists("out/learner-gloss-zho.json"):
               chinese = sqlite3.connect("out/learner-gloss-zho.sqlite")
-              assert "Wiktionary" in chinese.execute("select value from meta where key='licence'").fetchone()[0]
-              assert chinese.execute("select count(*) from gloss").fetchone()[0] > 15000
-              # 食べる (JMdict 1358280) is 吃 in Chinese Wiktionary.
-              senses = json.loads(chinese.execute("select json from gloss where entry=1358280").fetchone()[0])
-              assert any("吃" in g for s in senses for g in s["g"]), senses
-              assert "Chinese Wiktionary" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the Wiktionary credit"
-              print("ok Chinese meanings")
+              try:
+                  assert "Wiktionary" in chinese.execute("select value from meta where key='licence'").fetchone()[0]
+                  assert chinese.execute("select count(*) from gloss").fetchone()[0] > 15000
+                  # 食べる (JMdict 1358280) is 吃 in Chinese Wiktionary.
+                  senses = json.loads(chinese.execute("select json from gloss where entry=1358280").fetchone()[0])
+                  assert any("吃" in g for s in senses for g in s["g"]), senses
+                  assert "Chinese Wiktionary" in open("out/NOTICE.md", encoding="utf-8").read(), "NOTICE.md lacks the Wiktionary credit"
+                  print("ok Chinese meanings")
+              except Exception as error:
+                  chinese.close()
+                  for suffix in (".sqlite", ".sqlite.gz", ".json"):
+                      if os.path.exists("out/learner-gloss-zho" + suffix):
+                          os.remove("out/learner-gloss-zho" + suffix)
+                  print("::warning::Chinese meanings left out this run:", repr(error))
           # Vietnamese, Thai, Indonesian, Mongolian and Arabic meanings, via Korean.
           for lang in ("vie", "tha", "ind", "mon", "ara"):
               if os.path.exists("out/learner-gloss-%s.json" % lang):
